@@ -52,7 +52,9 @@ nav{display:flex;gap:4px;margin-left:auto;flex-wrap:wrap}
 .livest{font:700 15px "JetBrains Mono",monospace;display:flex;gap:8px;align-items:center;white-space:nowrap}
 .livest i{width:10px;height:10px;border-radius:50%;background:var(--red)}
 .livest.paused i{background:var(--mute)}
-#v-review.is-live .transport .btn:not(#r-note):not(#r-pop),#v-review.is-live #r-rate,#v-review.is-live .tlwrap,#v-review.is-live #r-live{display:none}
+#v-review.is-live #r-rate,#v-review.is-live #r-live{display:none}
+#v-review.is-live.nolink .transport .btn:not(#r-note):not(#r-pop){opacity:.45}
+.linkchip{font-size:13px;font-weight:700;padding:4px 10px;border-radius:999px;border:1px solid var(--line);background:transparent;cursor:pointer;min-height:32px}.linkchip.on{border-color:var(--red);color:var(--red)}
 #cal{position:fixed;inset:0;z-index:95;background:#000e;display:grid;grid-template-rows:auto minmax(0,1fr);gap:10px;padding:12px;color:#fff}
 .calbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.calbar b{font-size:20px}.calbar span{color:#c9ccd1}
 #cal-c{justify-self:center;align-self:center;max-width:100%;max-height:100%;cursor:crosshair;touch-action:none;border:1px solid #444}
@@ -602,21 +604,21 @@ $('#r-file').onchange=e=>loadVideo(e.target.files[0]);
 [['#drop',f=>loadVideo(f[0])],['#y-drop',f=>[...f].forEach(addClip)]].forEach(([sel,fn])=>{const d=$(sel);d.addEventListener('dragover',e=>{e.preventDefault();d.classList.add('over')});d.addEventListener('dragleave',()=>d.classList.remove('over'));d.addEventListener('drop',e=>{e.preventDefault();e.stopPropagation();d.classList.remove('over');if(e.dataTransfer.files.length)fn(e.dataTransfer.files)})});
 $('#stagewrap').addEventListener('dragover',e=>e.preventDefault());$('#stagewrap').addEventListener('drop',e=>{e.preventDefault();if(e.dataTransfer.files[0])loadVideo(e.dataTransfer.files[0])});
 function playIcon(){$('#r-play use').setAttribute('href',vid.paused?'#i-play':'#i-pause')}
-function togglePlay(){if(L.on){toast('Play and pause in CapCut, Slatemark follows it');return}if(stage.hidden){$('#r-file').click();return}if(vid.paused){closeComposer(true);vid.play().catch(()=>{})}else vid.pause()}
+function togglePlay(){if(L.on){linkKey('space');return}if(stage.hidden){$('#r-file').click();return}if(vid.paused){closeComposer(true);vid.play().catch(()=>{})}else vid.pause()}
 function quiet(fn){R.suppress=true;fn();setTimeout(()=>R.suppress=false,50)}
-function step(d){if(stage.hidden||L.on)return;hold();const f=1/(+rfps());vid.currentTime=Math.max(0,Math.min(vid.duration||0,vid.currentTime+d*f))}
-function jump(d){if(stage.hidden||L.on)return;vid.currentTime=Math.max(0,Math.min(vid.duration||0,vid.currentTime+d))}
+function step(d){if(L.on){linkKey(d<0?'left':'right',1);return}if(stage.hidden)return;hold();const f=1/(+rfps());vid.currentTime=Math.max(0,Math.min(vid.duration||0,vid.currentTime+d*f))}
+function jump(d){if(L.on){seekLive(Math.max(0,L.t+Math.max(-1e5,Math.min(1e5,d))));return}if(stage.hidden)return;vid.currentTime=Math.max(0,Math.min(vid.duration||0,vid.currentTime+d))}
 $('#r-play').onclick=togglePlay;$('#r-fb').onclick=()=>step(-1);$('#r-ff').onclick=()=>step(1);$('#r-back').onclick=()=>jump(-5);$('#r-fwd').onclick=()=>jump(5);
 $('#r-rate').onchange=e=>vid.playbackRate=+e.target.value;
 vid.addEventListener('play',()=>{playIcon();R.showStrokes=null;paint()});
 vid.addEventListener('pause',()=>{playIcon();if(L.on||R.suppress||vid.ended||vid.seeking)return;if($('#r-auto').checked)openComposer(vid.currentTime)});
 vid.addEventListener('timeupdate',timeUI);vid.addEventListener('seeked',timeUI);
-function timeUI(){if(L.on)return;const t=vid.currentTime||0,d=vid.duration||0;$('#r-now').textContent=tc(t,rfps());$('#tl-p').style.width=d?(t/d*100)+'%':0;$('#tl-h').style.left=d?(t/d*100)+'%':0;
+function timeUI(){const t=curT(),d=L.on?L.total:(vid.duration||0);if(L.on&&!d)return;$('#r-now').textContent=tc(t,rfps());$('#tl-p').style.width=d?(t/d*100)+'%':0;$('#tl-h').style.left=d?(t/d*100)+'%':0;
  if(TLZ>1&&d){const w=$('#tlwrap');const x=t/d*w.clientWidth*TLZ;if(x<w.scrollLeft||x>w.scrollLeft+w.clientWidth-20)w.scrollLeft=x-w.clientWidth*.2}}
-function tlSeek(e){const d=vid.duration;if(!d)return;const r=$('#tl').getBoundingClientRect();vid.currentTime=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*d;timeUI()}
-$('#tl').addEventListener('pointerdown',e=>{if(e.target.classList.contains('tick'))return;tlSeek(e);const mv=ev=>tlSeek(ev);const up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up)};addEventListener('pointermove',mv);addEventListener('pointerup',up)});
+function tlSeek(e){const d=L.on?L.total:vid.duration;if(!d)return;const r=$('#tl').getBoundingClientRect();if(L.on){seekLive(Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*d);return}vid.currentTime=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*d;timeUI()}
+$('#tl').addEventListener('pointerdown',e=>{if(e.target.classList.contains('tick'))return;tlSeek(e);if(L.on)return;const mv=ev=>tlSeek(ev);const up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up)};addEventListener('pointermove',mv);addEventListener('pointerup',up)});
 $('#tl').addEventListener('click',e=>{const k=e.target.closest('.tick');if(k){const m=R.sess.marks.find(x=>x.id===k.dataset.id);m&&seekTo(m)}});
-function seekTo(m){if(L.on){closeComposer(true);R.showStrokes=m.strokes||null;paint();highlight(m.id);toast('In CapCut, go to '+tc(m.t,rfps()));return}if(stage.hidden){toast('Drop the video to jump to '+short(m.t));return}quiet(()=>vid.pause());closeComposer(true);vid.currentTime=m.t;R.showStrokes=m.strokes||null;paint();timeUI();highlight(m.id)}
+function seekTo(m){if(L.on){closeComposer(true);R.showStrokes=m.strokes||null;paint();highlight(m.id);if(L.link)seekLive(m.t);else toast('In CapCut, go to '+tc(m.t,rfps()));return}if(stage.hidden){toast('Drop the video to jump to '+short(m.t));return}quiet(()=>vid.pause());closeComposer(true);vid.currentTime=m.t;R.showStrokes=m.strokes||null;paint();timeUI();highlight(m.id)}
 function highlight(id){$$('#r-log .mk').forEach(x=>x.classList.toggle('sel',x.dataset.id===id));const el=$(`#r-log .mk[data-id="${id}"]`);el&&el.scrollIntoView({block:'nearest',behavior:'smooth'})}
 /* composer */
 function openComposer(t){if(R.pending)return;ensureReview();R.pending={t};R.strokes=[];$('#r-ct').textContent=tc(t,rfps());$('#r-text').value='';$('#r-partial').textContent='';$('#r-comp').hidden=false;$('#r-sendshot').checked=false;if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();$('#r-comp').scrollIntoView({block:'nearest',behavior:'smooth'})}
@@ -679,7 +681,7 @@ tlw.addEventListener('wheel',e=>{if(e.ctrlKey||e.metaKey){e.preventDefault();con
  else if(TLZ>1&&Math.abs(e.deltaY)>Math.abs(e.deltaX)){e.preventDefault();tlw.scrollLeft+=e.deltaY}},{passive:false});
 /* ===== CapCut live mirror: screen-capture the CapCut window, crop to its preview, read its timecode with OCR =====
    Play/pause/seek stay in CapCut; Slatemark follows: when the time stops moving it opens a note at that CapCut time. */
-const L={on:false,stream:null,cal:null,t:0,total:0,playing:false,lastChange:0,lastRaw:'',stable:0,worker:null,busy:false,iv:0};
+const L={on:false,stream:null,cal:null,t:0,total:0,playing:false,lastChange:0,lastRaw:'',stable:0,worker:null,busy:false,iv:0,link:false,quietUntil:0,seeking:false,readAt:0};
 function curT(){return L.on?L.t:(vid.currentTime||0)}
 function hold(){if(!L.on)quiet(()=>vid.pause())}
 function viewAR(v){if(L.on&&L.cal){const p=L.cal.p;return(p.w*v.videoWidth)/(p.h*v.videoHeight)}return v.videoWidth/v.videoHeight}
@@ -708,20 +710,20 @@ function timeCrop(){const vw=vid.videoWidth,vh=vid.videoHeight,t=L.cal.t;const s
  const th=(lo+hi)/2;let dark=0;for(const v of g)if(v<th)dark++;const lightText=dark>g.length/2;for(let i=0;i<g.length;i++){const ink=lightText?g[i]>=th:g[i]<th;const o=ink?0:255;d[i*4]=d[i*4+1]=d[i*4+2]=o;d[i*4+3]=255}x.putImageData(im,0,0);return ocrC}
 function parseTC(txt){const s=txt.replace(/[^\d:\/]/g,'');const re=/(\d{1,2}):(\d{2}):(\d{2})(?::(\d{2}))?/g;const out=[];let m;const fps=+rfps();while((m=re.exec(s))){const[h,mi,se,f]=[+m[1],+m[2],+m[3],m[4]!=null?+m[4]:0];if(mi>59||se>59||f>Math.ceil(fps))continue;out.push(h*3600+mi*60+se+f/fps)}return out}
 async function ocrTick(){if(!L.on||L.busy||!L.worker||!vid.videoWidth||!L.cal)return;L.busy=true;
- try{const{data}=await L.worker.recognize(timeCrop());const v=parseTC(data.text||'');const now=performance.now();
-  if(v.length){const t=v[0];if(v[1])L.total=v[1];const raw=t.toFixed(3);if(raw!==L.lastRaw){L.lastRaw=raw;L.lastChange=now;L.stable=0;L.t=t;if(!L.playing){L.playing=true;onLivePlay()}}else L.stable++;
-   if(L.playing&&now-L.lastChange>450&&L.stable>=1){L.playing=false;onLivePause(L.t)}}uiLive()}catch{}finally{L.busy=false}}
+ try{const cropAt=performance.now();const{data}=await L.worker.recognize(timeCrop());const v=parseTC(data.text||'');const now=performance.now();
+  if(v.length){const t=v[0];L.readAt=cropAt;if(v[1]&&Math.abs(v[1]-L.total)>.01){L.total=v[1];uiReview()}const raw=t.toFixed(3);if(raw!==L.lastRaw){L.lastRaw=raw;L.lastChange=now;L.stable=0;L.t=t;if(!L.playing){L.playing=true;if(now>L.quietUntil&&!L.seeking)onLivePlay()}}else L.stable++;
+   if(L.playing&&now-L.lastChange>450&&L.stable>=1){L.playing=false;if(now>L.quietUntil&&!L.seeking)onLivePause(L.t)}}uiLive();timeUI()}catch{}finally{L.busy=false}}
 function emptyPending(){return R.pending&&!$('#r-text').value.trim()&&!R.strokes.length}
 function onLivePlay(){R.showStrokes=null;if(emptyPending())closeComposer(true);paint()}
 function onLivePause(t){if(R.pending){if(emptyPending()){R.pending.t=t;$('#r-ct').textContent=tc(t,rfps())}return}if($('#r-auto').checked)openComposer(t)}
 function uiLive(){const st=$('#live-st');$('#live-cal').hidden=$('#live-stop').hidden=!L.on;$('#r-live').hidden=L.on;
- if(!L.on){st.innerHTML='';return}st.className='livest'+(L.playing?'':' paused');st.innerHTML=`<i></i>${L.worker?esc(tc(L.t,rfps()))+(L.total?' / '+esc(tc(L.total,rfps())):'')+(L.playing?' playing':' paused'):'Loading time reader'}`;$('#r-now').textContent=tc(L.t,rfps());popHud()}
+ if(!L.on){st.innerHTML='';return}$('#v-review').classList.toggle('nolink',!L.link);st.className='livest'+(L.playing?'':' paused');st.innerHTML=`<i></i>${L.worker?esc(tc(L.t,rfps()))+(L.total?' / '+esc(tc(L.total,rfps())):'')+(L.playing?' playing':' paused'):'Loading time reader'} <button class="linkchip${L.link?' on':''}" id="link-chip" title="${L.link?'Play, pause, arrows and the timeline control CapCut':'Install Slatemark Link to control CapCut from here'}">${L.link?'Controls CapCut':'Follow only'}</button>`;$('#r-now').textContent=tc(L.t,rfps());popHud()}
 async function startLive(){if(IN_CLAUDE||!navigator.mediaDevices||!navigator.mediaDevices.getDisplayMedia){toast('The CapCut mirror needs Chrome or Edge on a PC, on the public link');return}
  if(!CSS.supports('object-view-box','inset(1%)')){toast('Use Chrome or Edge for the CapCut mirror');return}
  let st;try{st=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:30,displaySurface:'window'},audio:false,selfBrowserSurface:'exclude',surfaceSwitching:'include'})}catch{return}
  closeComposer(true);if(R.url){URL.revokeObjectURL(R.url);R.url=null;R.loaded=null}vid.removeAttribute('src');vid.srcObject=st;vid.muted=true;
  await new Promise(r=>vid.videoWidth?r():vid.addEventListener('loadedmetadata',r,{once:true}));await vid.play().catch(()=>{});await new Promise(r=>setTimeout(r,300));
- L.on=true;L.stream=st;L.t=0;L.total=0;L.playing=false;L.lastRaw='';st.getVideoTracks()[0].addEventListener('ended',stopLive);
+ pingLink();L.on=true;L.stream=st;L.t=0;L.total=0;L.playing=false;L.lastRaw='';st.getVideoTracks()[0].addEventListener('ended',stopLive);
  R.sess=null;const s=ensureReview();s.title='CapCut live '+new Date().toLocaleString([],{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});s.video='CapCut timeline';s.live=true;persist(s);
  $('#drop').hidden=true;stage.hidden=false;$('#v-review').classList.add('is-live');resetZoom();
  const cal=lsGet('capcutCal',null);if(cal&&cal.p&&cal.t){L.cal=cal;applyLive();toast('Using your saved CapCut areas. Re-pick if the window moved')}else if(!(await calibrate())){stopLive();return}
@@ -729,6 +731,19 @@ async function startLive(){if(IN_CLAUDE||!navigator.mediaDevices||!navigator.med
  ocrWorker().then(()=>{clearInterval(L.iv);L.iv=setInterval(ocrTick,200);uiLive()}).catch(()=>toast('Could not load the time reader (needs internet once). You can still draw and type the time.'))}
 function stopLive(){if(!L.on)return;L.on=false;clearInterval(L.iv);try{L.stream.getTracks().forEach(t=>t.stop())}catch{}vid.srcObject=null;vid.style.objectViewBox='';if(popAlive()){P.v.srcObject=null;P.v.style.objectViewBox=''}
  $('#v-review').classList.remove('is-live');stage.hidden=true;$('#drop').hidden=false;uiLive();uiReview()}
+const LINK='http://localhost:4799';
+async function pingLink(){try{const r=await fetch(LINK+'/ping',{signal:AbortSignal.timeout(1500)});const j=await r.json();L.link=!!j.ok;if(j.ok&&!j.capcut)toast('Slatemark Link is on, but CapCut is not open')}catch{L.link=false}uiLive();return L.link}
+function linkHelp(){dialog('<h3>Control CapCut from Slatemark</h3><p>A web page cannot press keys in another app, so a tiny helper on this PC does it. It only answers Slatemark, and can only press Space, the arrows, Home and End in CapCut.</p><p><b>Install once</b>: paste this in PowerShell (about 5 KB):</p><pre class="prompt">irm https://mnm1122000.github.io/slatemark/link/install.ps1 | iex</pre><p>Then double-click <b>Slatemark Link</b> on the Desktop before you mirror. Space, the arrows, the timeline and clicking a note will drive CapCut.</p><p>To remove: delete the Desktop shortcut and the folder %LOCALAPPDATA%\SlatemarkLink.</p>',[['Check again','retry'],['Close','x']]).then(async v=>{if(v==='retry'){if(await pingLink())toast('Connected to CapCut');else toast('Still not found. Is the Slatemark Link window open?')}})}
+document.addEventListener('click',async e=>{if(e.target.closest('#link-chip')){if(!(await pingLink()))linkHelp();else toast('Connected to CapCut')}});
+let linkQ=Promise.resolve(true);
+function linkKey(k,n=1){if(!L.link){linkHelp();return Promise.resolve(false)}const q=k!=='space'||L.seeking;if(q)L.quietUntil=performance.now()+900+n*8;
+ linkQ=linkQ.then(async()=>{let left=n;while(left>0){const c=Math.min(600,left);left-=c;try{const r=await fetch(LINK+'/key?k='+k+'&n='+c);const j=await r.json();if(!j.ok){toast(j.err==='capcut'?'CapCut is not open':'Could not reach the CapCut window');return false}}catch{L.link=false;uiLive();toast('Slatemark Link stopped');return false}}if(q)L.quietUntil=performance.now()+1200;return true});return linkQ}
+function freshT(after,ms=3200){return new Promise(res=>{const t0=performance.now();(function w(){if(L.readAt>after)return res(L.t);if(performance.now()-t0>ms)return res(null);setTimeout(w,40)})()})}
+async function seekLive(t){if(!L.link){linkHelp();return}if(L.seeking)return;L.seeking=true;const fps=+rfps();try{
+ const a=await freshT(performance.now()+100);const b=await freshT(performance.now()+300);if(a==null||b==null){toast('Cannot read the CapCut time, re-pick the areas');return}
+ if(Math.abs(b-a)>.5/fps){await linkKey('space');await freshT(performance.now()+250)}
+ for(let pass=0;pass<3;pass++){const now=await freshT(performance.now()+200);if(now==null)break;const d=Math.round((t-now)*fps);if(!d)break;if(t<.5/fps){await linkKey('home');break}if(!(await linkKey(d>0?'right':'left',Math.abs(d))))break;await new Promise(r=>setTimeout(r,250))}
+ L.playing=false;L.lastRaw=L.t.toFixed(3);L.quietUntil=performance.now()+1200}finally{L.seeking=false}}
 $('#r-live').onclick=startLive;$('#live-stop').onclick=stopLive;$('#live-cal').onclick=()=>{if(L.on)calibrate()};
 function drawStrokes(ctx,strokes,W,H){ctx.lineCap='round';ctx.lineJoin='round';ctx.strokeStyle='#ff2a1f';ctx.lineWidth=Math.max(3,W*.006);ctx.shadowColor='rgba(0,0,0,.45)';ctx.shadowBlur=W*.004;
  strokes.forEach(s=>{ctx.beginPath();s.forEach((p,i)=>i?ctx.lineTo(p[0]*W,p[1]*H):ctx.moveTo(p[0]*W,p[1]*H));if(s.length===1)ctx.lineTo(s[0][0]*W+.5,s[0][1]*H);ctx.stroke()})}
@@ -748,7 +763,7 @@ function uiReview(){const s=R.sess;$('#r-fps').value=s?s.fps:$('#r-fps').value;$
  const ms=s?s.marks.filter(m=>!m.slate):[];const open=ms.filter(m=>!m.done).length;$('#r-count').textContent=ms.length?`${ms.length} notes${open<ms.length?`, ${open} open`:''}`:'Notes';
  $('#r-filter').innerHTML=['All','Open',...WHO].map(f=>`<button class="chip" data-f="${f}" aria-pressed="${f===R.filter}">${f}</button>`).join('');
  renderLog($('#r-log'),s,{review:true,filter:R.filter,empty:'Pause the video, or press N, to leave the first note.'});
- const d=vid.duration||s&&s.duration||0;$$('#tl .tick').forEach(x=>x.remove());if(d&&s)$('#tl').insertAdjacentHTML('beforeend',ms.map(m=>`<div class="tick${m.done?' done':''}" data-id="${m.id}" data-w="${esc(m.who)}" style="left:${Math.min(100,m.t/d*100)}%" title="${esc(short(m.t)+' '+m.note)}"></div>`).join(''));timeUI()}
+ const d=(L.on?L.total:vid.duration)||s&&s.duration||0;$$('#tl .tick').forEach(x=>x.remove());if(d&&s)$('#tl').insertAdjacentHTML('beforeend',ms.map(m=>`<div class="tick${m.done?' done':''}" data-id="${m.id}" data-w="${esc(m.who)}" style="left:${Math.min(100,m.t/d*100)}%" title="${esc(short(m.t)+' '+m.note)}"></div>`).join(''));timeUI()}
 exportButtons($('#r-ex'),()=>R.sess);
 
 /* keyboard */
