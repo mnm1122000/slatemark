@@ -395,6 +395,7 @@ const DB={db:null,mem:new Map(),blobs:new Map(),
  async getBlob(id){if(this.blobs.has(id))return this.blobs.get(id);if(!this.db)return null;try{return await this.tx('blobs','readonly',s=>s.get(id))}catch{return null}}};
 let sessions=[];
 const saveQ=new Map();
+function persistNow(s){s.updated=Date.now();clearTimeout(saveQ.get(s.id));DB.put(s)}
 function persist(s){s.updated=Date.now();clearTimeout(saveQ.get(s.id));saveQ.set(s.id,setTimeout(()=>DB.put(s),250))}
 
 /* ---------- speech ---------- */
@@ -536,7 +537,7 @@ function undo(){if(R.pending&&R.strokes.length){R.strokes.pop();paint();return}c
 
 /* ================= SHOOT ================= */
 const S={sess:null,running:false,t0:0,raf:0,tag:'Mark',rec:null,chunks:[],wake:null,last:null,ac:null};
-function shootTime(){return S.running?(performance.now()-S.t0)/1000:0}
+function shootTime(){return S.running?(Date.now()-S.wall0)/1000:0}
 $('#s-tags').innerHTML=SHOOT_TAGS.map(t=>`<button class="chip" aria-pressed="${t==='Mark'}" data-t="${t}">${t}</button>`).join('');
 $('#s-tags').onclick=e=>{const b=e.target.closest('.chip');if(!b)return;S.tag=b.dataset.t;$$('#s-tags .chip').forEach(c=>c.setAttribute('aria-pressed',String(c===b)))};
 $('#s-fps').value=lsGet('fps','25');$('#s-mode').value=lsGet('mode','beep');
@@ -552,26 +553,54 @@ function countdown(n,mode,info){const el=$('#slate'),big=$('#sl-big');$('#sl-inf
   if(mode==='beep'){const ac=audioCtx();const at=ac.currentTime+.06;playSlate(n,at);when=performance.now()+60+((ac.outputLatency||ac.baseLatency||0)*1000);setTimeout(()=>{el.className='on flash';big.textContent='S'+n},60)}
   else{el.className='on clap';big.textContent='CLAP'}
   setTimeout(()=>{el.className='';res(when)},mode==='beep'?1700:900)},700)})}
-async function startShoot(){audioCtx();const fps=$('#s-fps').value,mode=$('#s-mode').value;lsSet('fps',fps);lsSet('mode',mode);
+async function startShoot(){audioCtx();Bg.prime();const fps=$('#s-fps').value,mode=$('#s-mode').value;lsSet('fps',fps);lsSet('mode',mode);
  const title=$('#s-title').value.trim()||'Shoot '+new Date().toLocaleString([], {day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
  const s={id:uid(),kind:'shoot',title,fps,mode,created:Date.now(),marks:[],slates:0};
  if($('#s-audio').checked&&!$('#audwrap').hidden){try{const st=await navigator.mediaDevices.getUserMedia({audio:true});S.chunks=[];S.rec=new MediaRecorder(st);S.rec.ondataavailable=e=>e.data.size&&S.chunks.push(e.data);S.rec.start(1000)}catch{toast('Mic not allowed; logging without backup audio')}}
  const when=await countdown(1,mode,title);
- S.sess=s;S.t0=when;S.running=true;s.slates=1;s.marks.push({id:uid(),t:0,slate:1,note:mode==='clap'?'Clap':''});
+ S.sess=s;S.t0=when;S.wall0=Date.now()-(performance.now()-when);s.wall0=S.wall0;s.rolling=true;S.running=true;s.slates=1;s.marks.push({id:uid(),t:0,slate:1,note:mode==='clap'?'Clap':''});
  sessions.unshift(s);persist(s);try{S.wake=await navigator.wakeLock?.request('screen')}catch{}
- tick();uiShoot()}
-async function reslate(){if(!S.running)return;const s=S.sess;const n=s.slates+1;const when=await countdown(n,s.mode,s.title);s.slates=n;s.marks.push({id:uid(),t:(when-S.t0)/1000,slate:n,note:s.mode==='clap'?'Clap':''});persist(s);uiShoot()}
+ tick();uiShoot();Bg.start()}
+async function reslate(){if(!S.running)return;const s=S.sess;const n=s.slates+1;const when=await countdown(n,s.mode,s.title);s.slates=n;s.marks.push({id:uid(),t:(Date.now()-(performance.now()-when)-S.wall0)/1000,slate:n,note:s.mode==='clap'?'Clap':''});persist(s);uiShoot()}
 async function stopShoot(){const v=await dialog('<h2>End this session?</h2><p>The log is saved. You can still edit notes and export it from Sessions.</p>',[['Keep going',0,'ghost'],['End session',1,'red']]);if(v!==1)return;
- const s=S.sess;S.running=false;cancelAnimationFrame(S.raf);s.duration=(performance.now()-S.t0)/1000;persist(s);try{S.wake&&S.wake.release()}catch{}
+ const s=S.sess;S.running=false;cancelAnimationFrame(S.raf);s.duration=(Date.now()-S.wall0)/1000;s.rolling=false;persistNow(s);Bg.stop();try{S.wake&&S.wake.release()}catch{}
  if(S.rec){const r=S.rec;S.rec=null;r.onstop=()=>{const b=new Blob(S.chunks,{type:r.mimeType||'audio/webm'});DB.putBlob(s.id,b);r.stream.getTracks().forEach(t=>t.stop());toast('Backup audio saved with the session')};r.stop()}
  Speech.stop();uiShoot();toast('Session saved')}
+/* Lock screen / notification controls: a silent looping track gives the phone a "now playing" card.
+   Its buttons mark while you use other apps, and its progress bar shows how long you have been rolling. */
+const Bg=(()=>{let el=null,iv=0,flashUntil=0,flashText='';const ms=navigator.mediaSession;
+ function silentWav(){const sr=8000,n=sr*10,b=new ArrayBuffer(44+n*2),v=new DataView(b);const w=(o,t)=>{for(let i=0;i<t.length;i++)v.setUint8(o+i,t.charCodeAt(i))};
+  w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);
+  return URL.createObjectURL(new Blob([b],{type:'audio/wav'}))}
+ function make(){if(el)return el;el=new Audio(silentWav());el.loop=true;el.setAttribute('playsinline','');el.preload='auto';
+  el.addEventListener('pause',()=>{if(S.running)setTimeout(()=>el&&S.running&&el.play().catch(()=>{}),50)});return el}
+ function hms(t){t=Math.floor(t);return [Math.floor(t/3600),Math.floor(t/60)%60,t%60].map(x=>String(x).padStart(2,'0')).join(':')}
+ function update(){if(!ms||!S.running)return;const s=S.sess,t=shootTime(),n=s.marks.filter(m=>!m.slate).length;
+  const title=performance.now()<flashUntil?flashText:'Rolling '+hms(t)+'  ·  '+n+(n===1?' mark':' marks');
+  try{ms.metadata=new MediaMetadata({title,artist:'Slatemark · '+s.title,album:'Tap play/pause or next to mark'})}catch{}
+  try{ms.setPositionState({duration:Math.max(t+1,6*3600),position:Math.min(t,6*3600),playbackRate:1})}catch{}
+  ms.playbackState='playing'}
+ function handlers(on){if(!ms)return;const hit=tag=>()=>{mark(tag);if(el&&el.paused)el.play().catch(()=>{})};
+  const h={play:hit(),pause:hit(),nexttrack:hit(),previoustrack:hit('Good take'),seekforward:null,seekbackward:null,seekto:null,stop:null};
+  for(const[k,fn]of Object.entries(h)){try{ms.setActionHandler(k,on?fn:null)}catch{}}}
+ return{ok:!!ms,
+  prime(){make();el.play().catch(()=>{})},
+  start(){if(!S.running)return;make();if(el.paused)el.play().catch(()=>{});handlers(true);update();clearInterval(iv);iv=setInterval(update,1000)},
+  stop(){clearInterval(iv);handlers(false);if(el){el.pause();el.removeAttribute('src');el.load();el=null}if(ms){ms.metadata=null;ms.playbackState='none'}},
+  flash(m){flashText='Marked '+hms(m.t)+(m.tag&&m.tag!=='Mark'?' · '+m.tag:'');flashUntil=performance.now()+2500;update()},
+  get on(){return !!el&&!el.paused}}})();
+function resumeShoot(){const s=sessions.find(x=>x.kind==='shoot'&&x.rolling&&x.wall0);if(!s)return;
+ if(Date.now()-s.wall0>18*3600*1000){s.rolling=false;s.duration=s.marks.length?Math.max(...s.marks.map(m=>m.t)):0;persist(s);return}
+ S.sess=s;S.wall0=s.wall0;S.running=true;S.last=null;tick();uiShoot();if(location.hash!=='#shoot')location.hash='#shoot';
+ toast('Still rolling: '+s.title+'. Tap the pad once to bring back the lock-screen buttons.')}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S.running){tick();uiShoot()}});
 function tick(){const t=shootTime(),fps=S.sess?S.sess.fps:$('#s-fps').value;const s=tc(t,fps);$('#tc').innerHTML=s.slice(0,8)+'<span class="ff">'+s.slice(8)+'</span>';if(S.running)S.raf=requestAnimationFrame(tick)}
-function mark(){if(!S.running)return;const s=S.sess;const m={id:uid(),t:shootTime(),tag:S.tag,note:''};s.marks.push(m);S.last=m;pushU({t:'add',s,m});persist(s);
+function mark(tag){if(!S.running)return;const s=S.sess;const m={id:uid(),t:shootTime(),tag:typeof tag==='string'?tag:S.tag,note:''};s.marks.push(m);S.last=m;pushU({t:'add',s,m});persistNow(s);Bg.start();Bg.flash(m);
  const p=$('#pad');p.classList.add('hit');setTimeout(()=>p.classList.remove('hit'),120);navigator.vibrate&&navigator.vibrate(30);
  $('#s-note').value='';$('#s-ct').textContent=tc(m.t,s.fps);uiShoot()}
 function uiShoot(){const s=S.sess,run=S.running;$('#clock').classList.toggle('live',run);$('#v-shoot').classList.toggle('live',run);$('#recst').textContent=run?'Rolling':s?'Ended':'Standby';
  $('#setup').hidden=run;$('#b-start').hidden=run;$('#b-reslate').hidden=!run;$('#b-stop').hidden=!run;$('#pad').disabled=!run;
- $('#padhint').textContent=run?'Tap, or press Space / M':'Start a session first';
+ $('#padhint').textContent=run?(Bg.ok?'Tap here or on your lock screen':'Tap, or press Space / M'):'Start a session first';
  const n=s?s.marks.filter(m=>!m.slate).length:0;$('#mkcount').textContent=n+(n===1?' mark':' marks');$('#slatest').textContent=s&&s.slates?'Slate '+s.slates:'No slate yet';
  $('#s-comp').hidden=!(run&&S.last);if(!run)tick();
  renderLog($('#s-log'),s,{empty:'Marks you tap appear here, newest at the bottom, each with its timecode.',sel:S.last&&S.last.id})}
@@ -864,7 +893,7 @@ function samples(){const now=Date.now();const r={id:'sample-review',sample:true,
  {id:uid(),t:0,slate:1,note:''},{id:uid(),t:212.4,tag:'Highlight',note:'Best line about why they started, use as the hook',sample:true},{id:uid(),t:498.1,tag:'Mistake',note:'Boom in frame, top left',sample:true},
  {id:uid(),t:905,slate:2,note:'B cam battery swap'},{id:uid(),t:1210.8,tag:'Good take',note:'Product demo, clean take 3',sample:true}]};return[r,s]}
 (async()=>{await DB.open();sessions=await DB.all();if(!lsGet('seeded',false)){const sm=samples();for(const x of sm)await DB.put(x);sessions=await DB.all();lsSet('seeded',true)}
- sessions.sort((a,b)=>(b.updated||b.created)-(a.updated||a.created));R.sess=sessions.find(s=>s.kind==='review')||null;route()})();
+ sessions.sort((a,b)=>(b.updated||b.created)-(a.updated||a.created));R.sess=sessions.find(s=>s.kind==='review')||null;resumeShoot();route()})();
 refreshMics();
 if(IN_CLAUDE){window.claude.use('dictation').then(d=>{if(d){Speech.cap=d;d.onPartial(({text})=>Speech.partial(text));d.onFinal(({text})=>Speech.final(text));d.onState(({state})=>Speech.set(state==='listening'))}refreshMics()}).catch(()=>{});
  window.claude.use('downloads').then(d=>{downloadsCap=d}).catch(()=>{})}
